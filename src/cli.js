@@ -3,8 +3,11 @@
 
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
-import { inflateRawSync } from "node:zlib";
-import { clean, kindOf, RANK, reveal, scan, scanDocx, SEVERITIES, VERSION } from "./index.js";
+import { constants, inflateRawSync, inflateSync } from "node:zlib";
+import { clean, kindOf, RANK, reveal, scan, scanDocx, scanPdf, SEVERITIES, VERSION } from "./index.js";
+
+// FlateDecode streams are often cut short or padded; take what decodes
+const inflate = (d) => inflateSync(d, { finishFlush: constants.Z_SYNC_FLUSH });
 
 const HELP = `unseen ${VERSION}: find and remove what readers cannot see but AI models read
 
@@ -12,7 +15,7 @@ usage
   unseen [scan] <file|folder|->...     report hidden characters, smuggled messages, hidden text
   unseen -c "<text>"                   scan a string
   unseen clean <file> [-o out | --in-place] [--strict] [--homoglyphs] [--strip-hidden]
-                                       the file without what readers cannot see (.docx: its visible text)
+                                       the file without what readers cannot see (.docx, .pdf: their visible text)
   unseen reveal <file>                 print the file with every invisible character made visible
 
 options
@@ -20,7 +23,7 @@ options
   --sarif <file>         also write SARIF 2.1.0 (GitHub code scanning)
   --fail-on <severity>   exit 1 at or above: critical, high (default), medium, low, info
   --min-severity <sev>   hide findings below this
-  --kind <kind>          force text | code | markdown | html | docx
+  --kind <kind>          force text | code | markdown | html | docx | pdf
   --no-color             plain output
   --strict               clean: also remove characters doing a legitimate job (emoji joiners, BOM...)
   --homoglyphs           clean: replace lookalike letters with plain Latin
@@ -79,6 +82,7 @@ async function scanFile(path, kind) {
   const buf = readFileSync(path);
   const k = kind || kindOf(path);
   if (k === "docx") return scanDocx(new Uint8Array(buf), (d) => inflateRawSync(d));
+  if (k === "pdf") return scanPdf(new Uint8Array(buf), inflate);
   const text = decodeText(buf);
   if (text === null) return { skipped: "binary" };
   return scan(text, { kind: k });
@@ -97,7 +101,7 @@ function render(results, o, elapsed) {
     if (!shown.length) continue;
     lines.push(paint(` ${r.name}`, "1"));
     for (const f of shown) {
-      const where = r.kind === "docx" ? "" : `  line ${f.line}:${f.column}`;
+      const where = r.kind === "docx" || r.kind === "pdf" ? "" : `  line ${f.line}:${f.column}`;
       lines.push(`   ${paint(`${ICON[f.severity]} ${f.severity.toUpperCase().padEnd(8)}`, COLOR[f.severity])} ${f.title}${paint(where, "2")}`);
       lines.push(paint(`              └ ${f.detail}`, "2"));
       if (f.hidden) lines.push(`                ${paint("“" + f.hidden + "”", "1;35")}`);
@@ -139,9 +143,10 @@ async function main(argv) {
     let kind = o.kind || kindOf(path);
     let text, doc = null;
     try {
-      if (kind === "docx") {
-        if (o.inPlace) { process.stderr.write("unseen clean: a .docx cannot be rewritten in place; use -o file.txt for its clean text\n"); return 2; }
-        doc = await scanDocx(new Uint8Array(readFileSync(path)), (d) => inflateRawSync(d));
+      if (kind === "docx" || kind === "pdf") {
+        if (o.inPlace) { process.stderr.write(`unseen clean: a .${kind} cannot be rewritten in place; use -o file.txt for its clean text\n`); return 2; }
+        const bytes = new Uint8Array(readFileSync(path));
+        doc = kind === "pdf" ? await scanPdf(bytes, inflate) : await scanDocx(bytes, (d) => inflateRawSync(d));
         text = o.cmd === "reveal" ? doc.text : doc.visible;   // clean keeps only what a reader of the document sees
         kind = "text";
       } else text = path === "-" ? readFileSync(0, "utf8") : decodeText(readFileSync(path));

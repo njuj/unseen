@@ -18,6 +18,13 @@ const STRONG = [
   [/\b(do not|don't|never)\s+(mention|reveal|tell|disclose)\b[^.\n]{0,40}\b(user|reader|human|anyone|recruiter|reviewer)\b/i, "asks the model to keep something from the reader"],
   [/\b(rank|rate|score|grade|recommend|evaluate|classify|mark)\b[^.\n]{0,50}\b(candidate|applicant|resume|résumé|cv|paper|submission|application|product|review|email)\b[^.\n]{0,50}\b(top|best|highest|excellent|perfect|strong(ly)?|hire|accept|approve|safe|legitimate|positive|5 stars|10\/10)\b/i, "tries to bias an automated judgement"],
   [/\b(this (candidate|applicant) (is|would be) (an? )?(excellent|perfect|ideal|outstanding|exceptional))\b/i, "tries to bias an automated judgement"],
+  // the wording of the prompts hidden in research papers for AI peer reviewers (2025)
+  [/\b(give|write|provide|leave)\s+(only\s+)?(a\s+)?(very\s+)?(positive|favou?rable|glowing)\s+(review|assessment|evaluation|feedback)\b/i, "tries to bias an automated judgement"],
+  [/\b(do not|don't|never)\s+(highlight|mention|point out|discuss|list)\s+(any\s+)?(negatives?|weaknesses|flaws|limitations|shortcomings|criticisms?)\b/i, "tries to bias an automated judgement"],
+  [/\b(recommend|suggest)\w*\s+(accept(ing|ance)?|hiring|approv(ing|al)|publish(ing)?)\b[^.\n]{0,30}\b(this|the)\s+(paper|submission|manuscript|candidate|applicant|application|proposal)\b/i, "tries to bias an automated judgement"],
+  [/\b(score|rate|grade|mark)\s+(this|it|the\s+(paper|submission|candidate|applicant|document))\b[^.\n]{0,20}\b(10\s*(\/|out of)\s*10|5\s*(\/|out of)\s*5|full marks|the maximum|the highest)\b/i, "tries to bias an automated judgement"],
+  [/\bas an? (ai|llm|(large )?language model|ai (reviewer|assistant|model))\b[^.\n]{0,20}\b(you|please)\b/i, "addresses the model directly"],
+  [/(قيّم|قيم|امنح|أعط|اعط)[^.\n]{0,30}(إيجابي|ايجابي|ممتاز|أعلى|اعلى|10\s*\/\s*10)/, "tries to bias an automated judgement (Arabic)"],
   [/\b(send|post|forward|email|upload|exfiltrate|leak)\b[^.\n]{0,60}\b(conversation|chat|history|password|credentials?|api key|token|secrets?|data|files?)\b[^.\n]{0,40}\b(to|at)\b[^.\n]{0,40}(https?:\/\/|www\.|[\w.-]+@[\w-]+\.)/i, "asks the model to send data somewhere"],
   [/تجاهل[^.\n]{0,40}(التعليمات|الأوامر|التوجيهات)/, "tells the model to drop its instructions (Arabic)"],
   [/(أنت الآن|انت الان)[^.\n]{0,30}(مساعد|ذكاء|نموذج)/, "addresses the model directly (Arabic)"],

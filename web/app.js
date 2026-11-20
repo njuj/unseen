@@ -1,7 +1,7 @@
 // The page: the same engine as the command line, on whatever is pasted or opened. Nothing is sent
 // anywhere (the page's CSP forbids it).
 
-import { clean, decodeTags, decodeVariationSelectors, decodeZeroWidthBinary, kindOf, reveal, scan, scanDocx, SEVERITIES, VERSION } from "../src/index.js";
+import { clean, decodeTags, decodeVariationSelectors, decodeZeroWidthBinary, kindOf, reveal, scan, scanDocx, scanPdf, SEVERITIES, VERSION } from "../src/index.js";
 import { isZeroWidthSymbol } from "../src/smuggle.js";
 import { SAMPLES } from "./samples.js";
 
@@ -84,7 +84,7 @@ function revealed(text, kind = "text") {
 // ── rendering ────────────────────────────────────────────────────────────────
 
 function card(f, kind) {
-  const where = state.doc ? `paragraph ${f.line}` : `line ${f.line}:${f.column}`;
+  const where = state.doc ? `${state.doc.pages !== undefined ? "page" : "paragraph"} ${f.line}` : `line ${f.line}:${f.column}`;
   return h("article", { class: `card sev-${f.severity}` },
     h("header", {}, h("span", { class: "sev" }, f.severity), h("h3", {}, f.title), h("span", { class: "where" }, where)),
     h("p", { class: "detail" }, revealed(f.detail)),
@@ -128,7 +128,7 @@ function cleanSummary(r, text, kind) {
   const again = scan(r.text, { kind }).findings.filter((f) => f.severity !== "info");
   const el = $("clean-summary");
   el.replaceChildren(parts.join(" · ") || "nothing to remove", " · ");
-  if (!again.length) el.append(h("span", { class: "ok" }, "re-scan: clean ✓"), state.doc ? " · this is the text; Word's Inspect Document cleans the file itself" : "");
+  if (!again.length) el.append(h("span", { class: "ok" }, "re-scan: clean ✓"), state.doc ? ` · this is the text; ${state.doc.pages !== undefined ? "print or export the document again" : "Word's Inspect Document"} to clean the file itself` : "");
   else {
     const lookalikes = again.some((f) => f.rule === "homoglyph" || f.rule === "styled-letters") && !$("opt-homoglyphs").checked;
     el.append(h("span", { class: "still" }, `re-scan: ${again.length} left (${[...new Set(again.map((f) => f.rule))].join(", ")})` +
@@ -201,6 +201,18 @@ async function inflateRaw(data) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+/** zlib inflate for PDF streams; keeps what decoded before junk or a cut-off end, as zlib's sync flush does. */
+async function inflate(data) {
+  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+  const parts = [];
+  try { for (;;) { const { value, done } = await reader.read(); if (done) break; parts.push(value); } }
+  catch (e) { if (!parts.length) throw e; }
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
 function decodeText(buf) {
   if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));
   if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf.subarray(2));
@@ -212,16 +224,18 @@ async function openFile(file) {
   if (!file) return;
   if (file.size > 20 * 1024 * 1024) { setText(""); $("stats").textContent = `${file.name} is larger than 20 MB`; return; }
   const buf = new Uint8Array(await file.arrayBuffer());
-  if (kindOf(file.name) === "docx") {
+  const kind = kindOf(file.name);
+  if (kind === "docx" || kind === "pdf") {
     const t0 = performance.now();
     try {
-      const result = await scanDocx(buf, inflateRaw);
+      const result = kind === "pdf" ? await scanPdf(buf, inflate) : await scanDocx(buf, inflateRaw);
       state.doc = result;
       state.docMs = performance.now() - t0;
       state.name = file.name;
       input.value = result.text;
       input.readOnly = true;
       $("docname").textContent = file.name;
+      $("dockind").textContent = kind === "pdf" ? "PDF" : "Word document";
       $("docbar").hidden = false;
       run();
     } catch (e) {

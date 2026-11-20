@@ -1,10 +1,11 @@
 // The scan: every character a reader cannot see, every message smuggled in them, every hidden element,
-// every lookalike letter. Pure functions over strings (and bytes for .docx): the same module runs in
+// every lookalike letter. Pure functions over strings (and bytes for .docx and .pdf): the same module runs in
 // Node and in the browser.
 
 import { BIDI_MARKS, BIDI_OVERRIDES, charInfo, hex, isEmoji, isJoiningScript, isRtlLetter, KIND_LABEL } from "./chars.js";
 import { isStyledLetter, lookalikeWords, unspoof } from "./confusables.js";
 import { readDocx } from "./docx.js";
+import { readPdf } from "./pdf.js";
 import { decodeEntities, hiddenHtml, stripHidden } from "./html.js";
 import { injectionSignals, injectionVerdict } from "./injection.js";
 import { codeMask } from "./lexer.js";
@@ -16,6 +17,7 @@ export const RANK = Object.fromEntries(SEVERITIES.map((s, i) => [s, i]));
 const CODE = /\.(m?js|cjs|jsx|tsx?|py|pyw|rb|go|rs|java|kts?|c|h|cc|cpp|cxx|hpp|cs|php|swift|scala|sh|bash|zsh|ps1|psm1|lua|pl|r|dart|sql|vue|svelte|json|ya?ml|toml|ini|cfg|tf|gradle|groovy|m|mm|ex|exs|erl|hs|clj|fs|vb|bat|cmd)$/i;
 export function kindOf(name = "") {
   if (/\.docx$/i.test(name)) return "docx";
+  if (/\.pdf$/i.test(name)) return "pdf";
   if (/\.(html?|xhtml|eml|svg|xml)$/i.test(name)) return "html";
   if (/\.(md|markdown|mdx)$/i.test(name)) return "markdown";
   if (CODE.test(name)) return "code";
@@ -289,6 +291,31 @@ export async function scanDocx(bytes, inflateRaw) {
   }
   result.findings.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
   return { ...result, text: doc.text, visible: doc.visible, hiddenCount: doc.hidden.length };
+}
+
+/**
+ * Scan a PDF: text a reader cannot see (invisible render mode, white or background-coloured, tiny,
+ * transparent, clipped away or off the page) plus everything scan() finds in its text. inflate is zlib's
+ * inflate (the PDF's FlateDecode): zlib in Node, DecompressionStream("deflate") in the browser.
+ */
+export async function scanPdf(bytes, inflate) {
+  const doc = await readPdf(bytes, inflate);
+  const result = scan(doc.text, { kind: "text" });
+  for (const h of doc.hidden) {
+    const v = injectionVerdict(h.text);
+    const signals = [...v.strong, ...v.weak];
+    const placed = /outside the page|clipped/.test(h.reason);           // slide decks park later steps there
+    result.findings.push({ rule: "hidden-pdf",
+      severity: v.strong.length ? "critical" : signals.length ? "medium" : placed ? "low" : h.text.length > 40 ? "medium" : "low",
+      title: v.strong.length ? "Hidden instruction for AI in the PDF" : "Text hidden in the PDF",
+      detail: `page ${h.page}: ${h.reason}`, hidden: clip(h.text), signals, line: h.page, column: 1 });
+  }
+  if (!doc.text.trim() && doc.pages) {
+    result.findings.push({ rule: "pdf-no-text", severity: "info", title: "No text layer to check",
+      detail: `${doc.pages} page(s) with no readable text (scanned images, or fonts without a Unicode map)`, line: 1, column: 1 });
+  }
+  result.findings.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+  return { ...result, text: doc.text, visible: doc.visible, hiddenCount: doc.hidden.length, pages: doc.pages };
 }
 
 // ── cleaning ─────────────────────────────────────────────────────────────────

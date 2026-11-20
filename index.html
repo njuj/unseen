@@ -33,16 +33,16 @@
             </select>
             <button type="button" id="open">open file</button>
             <input type="file" id="file" hidden
-                   accept=".txt,.md,.markdown,.html,.htm,.eml,.xml,.svg,.docx,.json,.csv,.js,.mjs,.ts,.py,.go,.rs,.java,.c,.cpp,.cs,.php,.rb,.sh,.ps1,.yml,.yaml">
+                   accept=".txt,.md,.markdown,.html,.htm,.eml,.xml,.svg,.docx,.pdf,.json,.csv,.js,.mjs,.ts,.py,.go,.rs,.java,.c,.cpp,.cs,.php,.rb,.sh,.ps1,.yml,.yaml">
             <button type="button" id="clear">clear</button>
           </div>
         </div>
         <div class="docbar" id="docbar" hidden>
-          <span><b id="docname"></b> · Word document, text shown read-only</span>
+          <span><b id="docname"></b> · <span id="dockind">Word document</span>, text shown read-only</span>
           <button type="button" class="ghost" id="doc-close" aria-label="Close the document">close</button>
         </div>
         <textarea id="input" spellcheck="false" autocomplete="off" aria-label="Text to inspect"
-                  placeholder="Paste anything: a chatbot answer, an e-mail, a web page's HTML, a README, code…&#10;&#10;…or drop a .txt / .md / .html / .docx file here."></textarea>
+                  placeholder="Paste anything: a chatbot answer, an e-mail, a web page's HTML, a README, code…&#10;&#10;…or drop a .txt / .md / .html / .docx / .pdf file here."></textarea>
         <div class="opts">
           <label>read as
             <select id="kind" aria-label="How to read the input">

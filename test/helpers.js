@@ -1,7 +1,7 @@
 // The attacker's side, for tests only: hide messages the ways they are hidden in the wild, and build
 // real .docx files. The tool itself only ever decodes.
 
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, deflateSync } from "node:zlib";
 
 /** ASCII smuggling: every printable ASCII character becomes the matching Unicode tag character. */
 export function encodeTags(message, { frame = true } = {}) {
@@ -97,4 +97,73 @@ export function docx(paragraphs, styles = {}) {
     "word/document.xml": document,
     "word/styles.xml": stylesXml,
   });
+}
+
+// ── a real PDF ───────────────────────────────────────────────────────────────
+
+/**
+ * A valid PDF. pages: [{ items, rects, image }] where an item is { text, x, y, size = 12, color: [r,g,b],
+ * tr, unicode: true for a Type0 font that only a ToUnicode map can read, tm: scale, tj: [strings and
+ * kerning], alpha, clip: [x, y, w, h] } and a rect { x, y, w, h, color, alpha, clip }.
+ * compress: Flate content streams; objstm: pages and fonts inside an object stream.
+ */
+export function pdf(pages, { compress = true, objstm = false } = {}) {
+  const lit = (s) => "(" + s.replace(/[\\()]/g, (c) => "\\" + c) + ")";
+  const hex4 = (s) => "<" + [...s].map((c) => c.charCodeAt(0).toString(16).padStart(4, "0")).join("") + ">";
+  const stream = (dict, body, flate = compress) => {
+    const data = flate ? deflateSync(Buffer.from(body, "latin1")) : Buffer.from(body, "latin1");
+    return { dict: `<< ${dict}${flate ? " /Filter /FlateDecode" : ""} /Length ${data.length} >>`, data };
+  };
+  const objs = [];                                    // index + 1 = object number
+  const add = (o) => (objs.push(o), objs.length);
+  const catalog = add(null), tree = add(null);
+  const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const cmap = add(stream("", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n" +
+    "1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\nendcmap CMapName currentdict /CMap defineresource pop end end\n"));
+  const f2 = add(`<< /Type /Font /Subtype /Type0 /BaseFont /Embedded /Encoding /Identity-H /ToUnicode ${cmap} 0 R >>`);
+  const img = add(stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x80", false));
+  const kids = [];
+  const alphas = new Map();                           // opacity → ExtGState name
+  const gsFor = (a) => (a === undefined ? "" : `/${alphas.get(a) ?? (alphas.set(a, `A${alphas.size}`), alphas.get(a))} gs `);
+  for (const pg of pages) {
+    let c = "";
+    if (pg.image) c += "q 612 0 0 792 0 0 cm /Im1 Do Q\n";
+    for (const r of pg.rects || []) c += `q ${r.clip ? `${r.clip.join(" ")} re W n ` : ""}${gsFor(r.alpha)}${r.color.join(" ")} rg ${r.x} ${r.y} ${r.w} ${r.h} re f Q\n`;
+    for (const it of pg.items || []) {
+      const s = it.tm ? `${it.tm} 0 0 ${it.tm} ${it.x} ${it.y} Tm` : `${it.x} ${it.y} Td`;
+      const show = it.tj ? `[${it.tj.map((e) => (typeof e === "number" ? e : lit(e))).join(" ")}] TJ` : `${it.unicode ? hex4(it.text) : lit(it.text)} Tj`;
+      const clip = it.clip ? `${it.clip.join(" ")} re W n ` : "";
+      c += `q ${clip}${gsFor(it.alpha)}BT ${(it.color || [0, 0, 0]).join(" ")} rg ${it.tr ?? 0} Tr /${it.unicode ? "F2" : "F1"} ${it.size ?? 12} Tf ${s} ${show} ET Q\n`;
+    }
+    kids.push([add(stream("", c)), add(null)]);
+  }
+  const extg = [...alphas].map(([a, name]) => `/${name} << /Type /ExtGState /ca ${a} >>`).join(" ");
+  for (const [k, [content, page]] of kids.entries()) {
+    objs[page - 1] = `<< /Type /Page /Parent ${tree} 0 R /MediaBox [0 0 612 792] /Contents ${content} 0 R ` +
+      `/Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << /Im1 ${img} 0 R >> /ExtGState << ${extg} >> >> >>`;
+    kids[k] = page;
+  }
+  objs[catalog - 1] = `<< /Type /Catalog /Pages ${tree} 0 R >>`;
+  objs[tree - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(" ")}] /Count ${kids.length} >>`;
+  const packed = objstm ? objs.map((o, i) => (typeof o === "string" && i + 1 !== catalog ? i + 1 : 0)).filter(Boolean) : [];
+  if (packed.length) {
+    let head = "", body = "";
+    for (const n of packed) { head += `${n} ${body.length} `; body += objs[n - 1] + "\n"; }
+    add(stream(`/Type /ObjStm /N ${packed.length} /First ${head.length}`, head + body, true));
+  }
+  const chunks = [Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1")];
+  const offsets = [];
+  let size = chunks[0].length;
+  objs.forEach((o, i) => {
+    if (packed.includes(i + 1)) return;
+    offsets[i] = size;
+    const parts = typeof o === "string" ? [Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`, "latin1")]
+      : [Buffer.from(`${i + 1} 0 obj\n${o.dict}\nstream\n`, "latin1"), o.data, Buffer.from("\nendstream\nendobj\n", "latin1")];
+    for (const p of parts) { chunks.push(p); size += p.length; }
+  });
+  // shortcut: a classic xref table even with an object stream (readers here never need it); fine for tests
+  let xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 0; i < objs.length; i++) xref += `${String(offsets[i] ?? 0).padStart(10, "0")} 00000 ${offsets[i] === undefined ? "f" : "n"} \n`;
+  chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${size}\n%%EOF\n`, "latin1"));
+  return new Uint8Array(Buffer.concat(chunks));
 }
