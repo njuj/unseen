@@ -9,6 +9,8 @@
 ![node](https://img.shields.io/badge/node-%E2%89%A520-ff4fd8?labelColor=0e0a16)
 ![license](https://img.shields.io/badge/license-MIT-ff4fd8?labelColor=0e0a16)
 
+<p align="center"><img src="docs/banner.svg" width="100%" alt="unseen: how it works"/></p>
+
 ![unseen decoding an instruction hidden in Unicode tag characters inside an ordinary e-mail](docs/screenshot.jpg)
 
 ## Why
