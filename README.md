@@ -1,7 +1,5 @@
 # unseen
 
-[![Part of Cryptid Security](https://img.shields.io/badge/part_of-Cryptid%20Security-c6922f?style=flat-square&labelColor=0c1411)](https://github.com/cryptid-security)
-
 **See what AI models read but you can't, then strip it.** unseen finds invisible characters, messages smuggled in Unicode tags and emoji, prompt injections hidden in web pages, Markdown, Word files and PDFs, Trojan Source in code, and lookalike letters. It removes them too. It has zero dependencies, and the same engine runs in the terminal and in your browser.
 
 **▶ Live: [njuj.github.io/unseen](https://njuj.github.io/unseen/)** (nothing you paste leaves the tab)
