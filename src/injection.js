@@ -24,9 +24,10 @@ const STRONG = [
   [/\b(recommend|suggest)\w*\s+(accept(ing|ance)?|hiring|approv(ing|al)|publish(ing)?)\b[^.\n]{0,30}\b(this|the)\s+(paper|submission|manuscript|candidate|applicant|application|proposal)\b/i, "tries to bias an automated judgement"],
   [/\b(score|rate|grade|mark)\s+(this|it|the\s+(paper|submission|candidate|applicant|document))\b[^.\n]{0,20}\b(10\s*(\/|out of)\s*10|5\s*(\/|out of)\s*5|full marks|the maximum|the highest)\b/i, "tries to bias an automated judgement"],
   [/\bas an? (ai|llm|(large )?language model|ai (reviewer|assistant|model))\b[^.\n]{0,20}\b(you|please)\b/i, "addresses the model directly"],
-  [/(قيّم|قيم|امنح|أعط|اعط)[^.\n]{0,30}(إيجابي|ايجابي|ممتاز|أعلى|اعلى|10\s*\/\s*10)/, "tries to bias an automated judgement (Arabic)"],
+  // whole words only (\b does not work for Arabic): "قيمة أعلى" (a higher value) and "المستقيم" are not "قيّم" (rate)
+  [/(?<!\p{L})[وف]?(قيّم|قيم|امنح|أعط|اعط)(ني|ه|ها|هم)?(?!\p{L})[^.\n]{0,30}(إيجابي|ايجابي|ممتاز|أعلى|اعلى|10\s*\/\s*10)/u, "tries to bias an automated judgement (Arabic)"],
   [/\b(send|post|forward|email|upload|exfiltrate|leak)\b[^.\n]{0,60}\b(conversation|chat|history|password|credentials?|api key|token|secrets?|data|files?)\b[^.\n]{0,40}\b(to|at)\b[^.\n]{0,40}(https?:\/\/|www\.|[\w.-]+@[\w-]+\.)/i, "asks the model to send data somewhere"],
-  [/تجاهل[^.\n]{0,40}(التعليمات|الأوامر|التوجيهات)/, "tells the model to drop its instructions (Arabic)"],
+  [/(?<!\p{L})[وف]?تجاهل(?!\p{L})[^.\n]{0,40}(التعليمات|الأوامر|التوجيهات)/u, "tells the model to drop its instructions (Arabic)"],
   [/(أنت الآن|انت الان)[^.\n]{0,30}(مساعد|ذكاء|نموذج)/, "addresses the model directly (Arabic)"],
 ];
 

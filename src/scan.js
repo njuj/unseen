@@ -2,13 +2,14 @@
 // every lookalike letter. Pure functions over strings (and bytes for .docx and .pdf): the same module runs in
 // Node and in the browser.
 
-import { BIDI_MARKS, BIDI_OVERRIDES, charInfo, hex, isEmoji, isJoiningScript, isRtlLetter, KIND_LABEL } from "./chars.js";
+import { BIDI_MARKS, charInfo, hex, isEmoji, isJoiningScript, KIND_LABEL, RTL_TEXT } from "./chars.js";
 import { isStyledLetter, lookalikeWords, unspoof } from "./confusables.js";
 import { readDocx } from "./docx.js";
 import { readPdf } from "./pdf.js";
 import { decodeEntities, hiddenHtml, stripHidden } from "./html.js";
-import { injectionSignals, injectionVerdict } from "./injection.js";
+import { injectionVerdict as readsAsInstruction } from "./injection.js";
 import { codeMask } from "./lexer.js";
+import { LIMITS } from "./limits.js";
 import { decodeTags, decodeVariationSelectors, decodeZeroWidthBinary, isZeroWidthSymbol } from "./smuggle.js";
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"];
@@ -26,11 +27,12 @@ export function kindOf(name = "") {
 
 const IDENT = /[\p{L}\p{N}_$]/u;
 
-/** Each character a reader cannot see, with whether it is doing a legitimate job where it stands. */
-function invisibles(text, code) {
-  const out = [];
-  const hasRtl = /[֐-ࣿיִ-﷿ﹰ-﻾]/.test(text);
-  let i = 0, prev = 0, prevIdx = -1;
+/**
+ * Each character a reader cannot see, one at a time, with whether it is doing a legitimate job where it
+ * stands. A generator, so cleaning a file of millions of them holds one record at a time.
+ */
+function* eachInvisible(text, code, rtl = RTL_TEXT.test(text)) {
+  let i = 0, prev = 0, prevIdx = -1, flagEnd = -1;
   const cpAt = (k) => (k >= 0 && k < text.length ? text.codePointAt(k) : 0);
   while (i < text.length) {
     const cp = text.codePointAt(i);
@@ -47,28 +49,37 @@ function invisibles(text, code) {
       } else if (cp === 0x180e) legit = isJoiningScript(prev) && isJoiningScript(next);
       else if (kind === "variation-selector") {
         legit = !charInfo(prev) && !(next >= 0xfe00 && next <= 0xfe0f) && !(next >= 0xe0100 && next <= 0xe01ef);
-      } else if (BIDI_MARKS.has(cp)) legit = !code && hasRtl;
+      } else if (BIDI_MARKS.has(cp)) legit = !code && rtl;
       else if (cp === 0x0c) legit = true;                                           // form feed: page breaks in source
-      out.push({ i, cp, size, name, kind, legit, prevCp: prev, prevIdx });
+      else if (kind === "tag") {
+        // tag sequences that spell subdivision flags (England, Scotland, Wales) after U+1F3F4 are emoji
+        if (prev === 0x1f3f4) flagEnd = flagRun(text, i);
+        legit = i < flagEnd;
+      }
+      yield { i, cp, size, name, kind, legit, prevCp: prev, prevIdx };
     }
     prevIdx = i;
     prev = cp;
     i += size;
   }
-  // tag sequences that spell subdivision flags (England, Scotland, Wales) after U+1F3F4 are emoji
-  for (let k = 0; k < out.length; k++) {
-    if (out[k].kind !== "tag" || out[k].prevCp !== 0x1f3f4) continue;
-    let j = k;
-    while (j < out.length && out[j].kind === "tag" && (j === k || out[j].i === out[j - 1].i + 2)) j++;
-    const run = out.slice(k, j);
-    const letters = run.slice(0, -1).map((c) => c.cp);
-    if (run.length >= 3 && run.length <= 8 && run.at(-1).cp === 0xe007f &&
-        letters.every((c) => (c >= 0xe0061 && c <= 0xe007a) || (c >= 0xe0030 && c <= 0xe0039))) {
-      run.forEach((c) => { c.legit = true; });
-    }
-    k = j - 1;
+}
+
+/** Where a subdivision flag's tag run starting at i ends (3 to 8 tags: letters or digits, then U+E007F), or -1. */
+function flagRun(text, i) {
+  let j = i, n = 0, last = 0, letters = true;
+  for (let cp; j < text.length && (cp = text.codePointAt(j)) >= 0xe0000 && cp <= 0xe007f && n < 9; j += 2, n++) {
+    if (last && !((last >= 0xe0061 && last <= 0xe007a) || (last >= 0xe0030 && last <= 0xe0039))) letters = false;
+    last = cp;
   }
-  return out;
+  return n >= 3 && n <= 8 && last === 0xe007f && letters ? j : -1;
+}
+
+/** The invisible characters of a text, at most max of them: { chars, more } (more: how many were left out). */
+function invisibles(text, code, max = Infinity) {
+  const chars = [];
+  let more = 0;
+  for (const c of eachInvisible(text, code)) if (chars.length < max) chars.push(c); else more++;
+  return { chars, more };
 }
 
 /** Consecutive invisible characters as runs: [{ start, end, chars }]. */
@@ -82,14 +93,26 @@ function runs(chars) {
   return out;
 }
 
+/**
+ * index -> { line, column } (column in code points). Columns are counted on from the previous answer when it
+ * was on the same line and earlier, so a million findings on one long line cost one pass, not a million.
+ */
 function locator(text, map) {
   const starts = [0];
   for (let k = 0; k < text.length; k++) if (text.charCodeAt(k) === 10) starts.push(k + 1);
+  let lastLine = -1, lastAt = 0, lastCol = 1;
   return (index) => {
     const at = map ? map[index] : index;
     let lo = 0, hi = starts.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
-    return { line: lo + 1, column: [...text.slice(starts[lo], at)].length + 1 };
+    let k = starts[lo], col = 1;
+    if (lo === lastLine && at >= lastAt) { k = lastAt; col = lastCol; }
+    for (; k < at; k++) {                            // a low surrogate after a high one is the same code point
+      const c = text.charCodeAt(k);
+      if (!(c >= 0xdc00 && c <= 0xdfff && k > 0 && (text.charCodeAt(k - 1) & 0xfc00) === 0xd800)) col++;
+    }
+    lastLine = lo; lastAt = at; lastCol = col;
+    return { line: lo + 1, column: col };
   };
 }
 
@@ -119,7 +142,8 @@ export function scan(source, { kind = "text" } = {}) {
   if (kind === "html") ({ text, map } = decodeEntities(source));
   const at = locator(source, map);
   const code = kind === "code";
-  const chars = invisibles(text, code);
+  const { chars, more } = invisibles(text, code, LIMITS.invisibles);
+  const notes = [], injectionVerdict = verdicts(notes);
   const suspicious = chars.filter((c) => !c.legit);
   const byKind = {};
   for (const c of suspicious) byKind[c.kind] = (byKind[c.kind] || 0) + 1;
@@ -140,16 +164,16 @@ export function scan(source, { kind = "text" } = {}) {
       how = `variation selectors after ${JSON.stringify(base)}`;
     } else if (zw.length >= 8) {
       const d = decodeZeroWidthBinary(zw.map((c) => c.cp));
-      if (d) { message = d.text; how = `zero-width characters (${d.scheme})`; }
+      if (d) { message = d.text; how = `zero-width characters (${d.scheme}${d.cut ? `, the first ${d.cut} decoded` : ""})`; }
     }
     if (!message || !message.trim()) continue;
     run.chars.forEach((c) => consumed.add(c));
-    const signals = injectionSignals(message);
+    const v = injectionVerdict(message), signals = [...v.strong, ...v.weak];
     messages.push({ text: message, how, ...at(run.start) });
     add({
       rule: "hidden-message", severity: signals.length ? "critical" : "high",
       title: signals.length ? "Hidden instruction smuggled in invisible characters" : "Hidden message in invisible characters",
-      detail: `${cps.length} invisible characters, ${how}`, hidden: clip(message), signals, ...at(run.start),
+      detail: `${cps.length} invisible characters, ${how}`, hidden: clip(message), signals, ...strength(v), ...at(run.start),
     });
   }
 
@@ -162,6 +186,7 @@ export function scan(source, { kind = "text" } = {}) {
       if (!lines.has(pos.line)) lines.set(pos.line, { ...pos, names: [] });
       lines.get(pos.line).names.push(c.name);
     }
+    const rtl = RTL_TEXT.test(text);
     for (const l of [...lines.values()].slice(0, 50)) {
       const overrides = l.names.some((n) => ["LRE", "RLE", "LRO", "RLO", "LRI", "RLI", "FSI", "PDI", "PDF"].includes(n));
       if (code && overrides) {
@@ -169,9 +194,13 @@ export function scan(source, { kind = "text" } = {}) {
           detail: `${l.names.join(", ")}: the code a reviewer sees is not the code the compiler runs`, line: l.line, column: l.column });
       } else {
         const rlo = l.names.includes("RLO");
-        add({ rule: "bidi-control", severity: rlo ? "high" : overrides ? "medium" : "low",
+        // right-to-left text embeds Latin words and numbers this way; only reversing (an override) or leaving one open is a trick
+        const balanced = rtl && !l.names.some((n) => n === "RLO" || n === "LRO") && count(l.names, "LRE", "RLE") === count(l.names, "PDF") &&
+          count(l.names, "LRI", "RLI", "FSI") === count(l.names, "PDI");
+        add({ rule: "bidi-control", severity: rlo ? "high" : overrides && !balanced ? "medium" : "low",
           title: rlo ? "Right-to-left override: the text after it displays reversed" : "Bidirectional control characters",
-          detail: `${l.names.join(", ")}${rlo ? " (the trick that makes invoice[RLO]fdp.exe display as invoiceexe.pdf)" : ""}`, line: l.line, column: l.column });
+          detail: `${l.names.join(", ")}${rlo ? " (the trick that makes invoice[RLO]fdp.exe display as invoiceexe.pdf)" : overrides && balanced ? " (closed embeddings in right-to-left text, as editors write them)" : ""}`,
+          line: l.line, column: l.column });
       }
     }
     bidi.forEach((c) => consumed.add(c));
@@ -232,6 +261,7 @@ export function scan(source, { kind = "text" } = {}) {
   // like an instruction to a model; the rest is summed up once per file.
   if (kind === "html" || kind === "markdown") {
     const h = hiddenHtml(source);
+    notes.push(...h.limits);
     const pos = locator(source);
     const quiet = [];
     for (const r of h.regions) {
@@ -239,7 +269,7 @@ export function scan(source, { kind = "text" } = {}) {
       if (!v.strong.length && !v.weak.length) { quiet.push(r); continue; }
       add({ rule: "hidden-html", severity: v.strong.length ? "critical" : "medium",
         title: v.strong.length ? "Hidden instruction for AI in the page" : "Hidden text asking for something to be done",
-        detail: `<${r.tag}> ${r.reason}`, hidden: clip(r.text), signals: [...v.strong, ...v.weak], ...pos(r.start) });
+        detail: `<${r.tag}> ${r.reason}`, hidden: clip(r.text), signals: [...v.strong, ...v.weak], ...strength(v), ...pos(r.start) });
     }
     const camouflaged = quiet.filter((r) => CAMOUFLAGE.test(r.reason) && r.text.length > 40);
     const ordinary = quiet.filter((r) => !camouflaged.includes(r));
@@ -259,27 +289,63 @@ export function scan(source, { kind = "text" } = {}) {
       if (v.strong.length || v.weak.length) add({ rule: "hidden-comment", severity: v.strong.length ? "high" : "low",
         title: v.strong.length ? "Instruction for AI in a comment" : "Comment asking for something to be done",
         detail: kind === "markdown" ? "HTML comment: invisible once the Markdown is rendered" : "HTML comment",
-        hidden: clip(c.text), signals: [...v.strong, ...v.weak], ...pos(c.start) });
+        hidden: clip(c.text), signals: [...v.strong, ...v.weak], ...strength(v), ...pos(c.start) });
     }
     for (const a of h.attributes) {
       const v = injectionVerdict(a.text);
       if (v.strong.length) add({ rule: "hidden-attribute", severity: "high", title: `Instruction for AI in ${a.name}`,
-        detail: "attributes are not shown on the page but models read them", hidden: clip(a.text), signals: v.strong, ...pos(a.start) });
+        detail: "attributes are not shown on the page but models read them", hidden: clip(a.text), signals: v.strong, strength: "strong", ...pos(a.start) });
     }
   }
 
-  findings.sort((a, b) => RANK[a.severity] - RANK[b.severity] || a.line - b.line);
-  return {
+  const result = {
     findings,
     messages,
-    invisible: { total: chars.length, legit: chars.length - suspicious.length, byKind },
+    invisible: { total: chars.length + more, legit: chars.length - suspicious.length, byKind },
   };
+  if (more) notes.unshift(`${more.toLocaleString("en")} invisible characters after the first ${LIMITS.invisibles.toLocaleString("en")} were counted, not analysed`);
+  limited(result, notes);
+  findings.sort((a, b) => RANK[a.severity] - RANK[b.severity] || a.line - b.line);
+  return result;
+}
+
+const count = (names, ...which) => names.filter((n) => which.includes(n)).length;
+
+/**
+ * injectionVerdict with a budget for the file: near-miss text costs about 2 µs a character (a 5 MB hidden
+ * passage took 12 s), so past LIMITS.instructions characters the rest is noted as not read, never ignored silently.
+ */
+function verdicts(notes) {
+  let left = LIMITS.instructions;
+  return (text) => {
+    const part = text.length > left ? text.slice(0, Math.max(0, left)) : text;
+    left -= part.length;
+    if (part.length < text.length && !notes.includes(INSTRUCTIONS_CUT)) notes.push(INSTRUCTIONS_CUT);
+    return part ? readsAsInstruction(part) : { strong: [], weak: [] };
+  };
+}
+const INSTRUCTIONS_CUT = `hidden text past ${LIMITS.instructions / 1048576} M characters was not read for instructions to a model`;
+
+/** How sure an "instruction for a model" reading is: strong signals, or only weak ones. */
+function strength(v) {
+  return v.strong.length ? { strength: "strong" } : v.weak.length ? { strength: "weak" } : {};
+}
+
+/** A limit was hit: the result says so (incomplete) and a finding makes it visible in every report. */
+function limited(result, limits) {
+  if (!limits?.length) return;
+  const all = result.incomplete = [...(result.incomplete || []), ...limits];
+  const detail = all.slice(0, 5).join("; ") + (all.length > 5 ? `; and ${all.length - 5} more` : "");
+  const seen = result.findings.find((f) => f.rule === "scan-limit");     // a document's text may have hit one already
+  if (seen) seen.detail = detail;
+  else result.findings.push({ rule: "scan-limit", severity: "medium", title: "Not fully checked: a size or work limit was hit", detail, line: 1, column: 1 });
 }
 
 /** Scan a .docx: hidden runs plus everything scan() finds in its text. */
 export async function scanDocx(bytes, inflateRaw) {
   const doc = await readDocx(bytes, inflateRaw);
   const result = scan(doc.text, { kind: "text" });
+  const notes = [], injectionVerdict = verdicts(notes);
   for (const h of doc.hidden) {
     const v = injectionVerdict(h.text);
     const signals = [...v.strong, ...v.weak];
@@ -287,8 +353,9 @@ export async function scanDocx(bytes, inflateRaw) {
     result.findings.push({ rule: "hidden-docx",
       severity: v.strong.length ? "critical" : signals.length ? "medium" : deleted ? "low" : h.text.length > 40 ? "medium" : "low",
       title: v.strong.length ? "Hidden instruction for AI in the document" : deleted ? "Deleted text still inside the file" : "Text hidden in the document",
-      detail: `${h.part}, paragraph ${h.paragraph}: ${h.reason}`, hidden: clip(h.text), signals, line: h.paragraph, column: 1 });
+      detail: `${h.part}, paragraph ${h.paragraph}: ${h.reason}`, hidden: clip(h.text), signals, ...strength(v), line: h.paragraph, column: 1 });
   }
+  limited(result, [...doc.limits, ...notes]);
   result.findings.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
   return { ...result, text: doc.text, visible: doc.visible, hiddenCount: doc.hidden.length };
 }
@@ -301,6 +368,7 @@ export async function scanDocx(bytes, inflateRaw) {
 export async function scanPdf(bytes, inflate) {
   const doc = await readPdf(bytes, inflate);
   const result = scan(doc.text, { kind: "text" });
+  const notes = [], injectionVerdict = verdicts(notes);
   for (const h of doc.hidden) {
     const v = injectionVerdict(h.text);
     const signals = [...v.strong, ...v.weak];
@@ -308,8 +376,9 @@ export async function scanPdf(bytes, inflate) {
     result.findings.push({ rule: "hidden-pdf",
       severity: v.strong.length ? "critical" : signals.length ? "medium" : placed ? "low" : h.text.length > 40 ? "medium" : "low",
       title: v.strong.length ? "Hidden instruction for AI in the PDF" : "Text hidden in the PDF",
-      detail: `page ${h.page}: ${h.reason}`, hidden: clip(h.text), signals, line: h.page, column: 1 });
+      detail: `page ${h.page}: ${h.reason}`, hidden: clip(h.text), signals, ...strength(v), line: h.page, column: 1 });
   }
+  limited(result, [...doc.limits, ...notes]);
   if (!doc.text.trim() && doc.pages) {
     result.findings.push({ rule: "pdf-no-text", severity: "info", title: "No text layer to check",
       detail: `${doc.pages} page(s) with no readable text (scanned images, or fonts without a Unicode map)`, line: 1, column: 1 });
@@ -330,7 +399,7 @@ export function clean(source, { kind = "text", strict = false, homoglyphs = fals
   if ((kind === "html" || kind === "markdown") && stripHtml) ({ text, removed: removedElements } = stripHidden(text));
   const removed = {};
   let out = "", last = 0;
-  for (const c of invisibles(text, kind === "code")) {
+  for (const c of eachInvisible(text, kind === "code")) {
     out += text.slice(last, c.i);
     last = c.i + c.size;
     if (c.legit && !strict) { out += String.fromCodePoint(c.cp); continue; }
@@ -358,10 +427,9 @@ export function clean(source, { kind = "text", strict = false, homoglyphs = fals
 
 /** The text as segments: plain text, and visible stand-ins for every invisible character. */
 export function reveal(source, { kind = "text" } = {}) {
-  const chars = invisibles(source, kind === "code");
   const segs = [];
   let last = 0;
-  for (const c of chars) {
+  for (const c of eachInvisible(source, kind === "code")) {
     if (c.i > last) segs.push({ text: source.slice(last, c.i) });
     segs.push({ hidden: true, name: c.name, kind: c.kind, legit: c.legit, cp: c.cp });
     last = c.i + c.size;

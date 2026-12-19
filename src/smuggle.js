@@ -4,6 +4,7 @@
 // read them, people do not), variation selectors appended to an emoji (one selector per byte), and
 // binary written with two to four different zero-width characters.
 
+const ZW_MAX = 65536;
 const ZW_SET = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x180e, 0x2062, 0x2063, 0x2064, 0x034f]);
 
 export function isZeroWidthSymbol(cp) {
@@ -95,9 +96,13 @@ function bytesToText(bytes) {
 /**
  * Binary hidden in a run of zero-width characters. Tries every common scheme: two symbols as bits,
  * four symbols as bit pairs, or three symbols where one separates variable-length binary numbers.
- * Returns { text, scheme } for the most readable decoding, or null.
+ * Returns { text, scheme } for the most readable decoding (cut: how many symbols were decoded, when not all), or null.
  */
 export function decodeZeroWidthBinary(cps) {
+  // a message is a few hundred characters: a run of millions is decoded from its first 65,536 symbols (24 orders
+  // of 4 symbols over all of it cost seconds and gigabytes); for separated numbers the cut last group is dropped
+  const cut = cps.length > ZW_MAX ? ZW_MAX : 0;
+  if (cut) cps = cps.slice(0, cut);
   const symbols = [...new Set(cps)];
   if (cps.length < 8 || symbols.length < 2 || symbols.length > 4) return null;
   const candidates = [];
@@ -124,7 +129,7 @@ export function decodeZeroWidthBinary(cps) {
           if (cp === sep) { if (cur) groups.push(cur); cur = ""; }
           else cur += cp === zero ? "0" : "1";
         }
-        if (cur) groups.push(cur);
+        if (cur && !cut) groups.push(cur);
         // numbers written in binary start with a 1 and fit a code point: anything else is a wrong guess
         if (groups.length < 3 || groups.some((g) => g[0] !== "1" || g.length < 6 || g.length > 21)) continue;
         let text = "";
@@ -144,5 +149,5 @@ export function decodeZeroWidthBinary(cps) {
     if (score < 0.55) continue;                                   // not language: noise or a wrong guess
     if (!best || score > best.score) best = { ...c, score };
   }
-  return best ? { text: best.text, scheme: best.scheme } : null;
+  return best ? { text: best.text, scheme: best.scheme, ...(cut ? { cut } : {}) } : null;
 }

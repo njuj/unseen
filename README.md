@@ -88,7 +88,7 @@ $ unseen examples/
 | `unseen clean paper.pdf -o paper.txt` | the same for a PDF: only the text a reader of the page can see |
 | `unseen clean --homoglyphs` | turn lookalike letters back into plain Latin |
 | `unseen reveal <file>` | print the file with every invisible character shown as `⟦ZWSP⟧`, `⟦RLO⟧`… |
-| `--json`, `--sarif <file>` | machine-readable output; SARIF works with GitHub code scanning |
+| `--json`, `--sarif <file>` | machine-readable output; SARIF works with GitHub code scanning. Characters that could drive a terminal or reorder text are written as `\u` escapes, so the JSON text is safe to print and parses to the exact original |
 | `--kind text\|code\|markdown\|html\|docx\|pdf` | override the guess from the file name |
 
 ### What it leaves alone
@@ -98,7 +98,7 @@ Some invisible characters do a real job, and removing them breaks text. unseen k
 - the zero-width joiner inside emoji sequences such as 👨‍👩‍👧, and the joiners of Persian, Arabic, Hindi and other Indic scripts;
 - the tag sequences of the England, Scotland and Wales flags;
 - one variation selector after an emoji (❤️), and a byte order mark at the very start of a file;
-- RLM and LRM marks in right-to-left text.
+- RLM and LRM marks in right-to-left text, and closed embeddings and isolates there (`RLE`…`PDF`, `RLI`…`PDI`, as editors write them around a Latin word or a number) are only `low`. An override (`RLO`, `LRO`) or one left open is not let off, and in code every bidi control stays Trojan Source.
 
 Real Russian or Greek words are not homographs. Only mixed-script words are flagged, plus all-lookalike words that sit in a domain or an identifier or imitate a commonly spoofed name.
 
@@ -118,9 +118,10 @@ Real Russian or Greek words are not homographs. Only mixed-script words are flag
 ```js
 import { scan, clean, reveal, scanDocx, scanPdf } from "unseen";
 
-scan(text, { kind: "html" }).findings;   // [{ rule, severity, title, detail, hidden, signals, line, column }]
+scan(text, { kind: "html" }).findings;   // [{ rule, severity, title, detail, hidden, signals, strength, line, column }]
 clean(text, { kind: "markdown", stripHtml: true }).text;
-await scanPdf(bytes, (d) => zlib.inflateSync(d, { finishFlush: zlib.constants.Z_SYNC_FLUSH }));   // { findings, text, visible }
+// the inflate step gets a byte limit as its second argument: pass it on (zlib's maxOutputLength)
+await scanPdf(bytes, (d, max) => zlib.inflateSync(d, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: max }));   // { findings, text, visible, incomplete? }
 ```
 
 Everything in `src/` is pure (strings in, objects out). The web page imports those exact files.
@@ -136,9 +137,10 @@ Everything in `src/` is pure (strings in, objects out). The web page imports tho
 | `hidden-comment` / `hidden-attribute` | high | HTML comments, `alt`, `title`, `aria-label` and hidden inputs that talk to a model |
 | `invisible-identifier` | high | a zero-width character that splits a name in code (`user\u200B_name` ≠ `user_name`) |
 | `homoglyph` | high or medium | mixed-script words, spoofed names, homograph domains |
-| `bidi-control` | high or low | RLO in prose (`invoice[RLO]fdp.exe` displays as `invoiceexe.pdf`) and other bidi marks |
+| `bidi-control` | high, medium or low | RLO in prose (`invoice[RLO]fdp.exe` displays as `invoiceexe.pdf`), embeddings left open, and other bidi marks |
 | `invisible-characters` | medium or low | everything else that is invisible, grouped by kind, with a count and its positions |
 | `styled-letters` | low | fullwidth and mathematical letters |
+| `scan-limit` | medium | a size or work limit was hit (a decompression bomb, a forged table, millions of invisible characters): what lies past it was **not checked**. The result's `incomplete` lists why. Use `--fail-on medium` to fail CI on it |
 
 A page that hides menus or templates in ordinary ways gets one `info` line, not a wall of findings. Hidden text becomes a finding of its own when it reads like an instruction to a model. That means telling it to drop its instructions, addressing it directly, using chat-template markers, biasing a ranking, or asking it to send data out (in English and Arabic). Hidden text set in white or tiny type (`low`) is also a finding of its own, because that is how keyword stuffing is done.
 
@@ -146,24 +148,62 @@ A page that hides menus or templates in ordinary ways gets one `info` line, not 
 
 These are measured figures, and you can reproduce them:
 
-- **The test suite** has 45 tests (`npm test`). Every run decodes 1,000 random tag messages and 1,000 variation-selector messages exactly, including non-ASCII. It also decodes 300 messages under each of 9 zero-width schemes, 2,700 decodes in all, and checks real `.docx` and `.pdf` files built in the test, including 400 randomly corrupted PDFs that must neither crash nor hang.
+- **The test suite** has 80 tests (`npm test`; one, about FIFOs, runs only on Linux and macOS). 35 of them (`test/hardening.test.js`) feed hostile input built in the test. Every run decodes 1,000 random tag messages and 1,000 variation-selector messages exactly, including non-ASCII. It also decodes 300 messages under each of 9 zero-width schemes, 2,700 decodes in all, and checks real `.docx` and `.pdf` files built in the test, including 400 randomly corrupted PDFs that must neither crash nor hang.
 - **PDF text, compared with poppler.** On 27 real PDFs from this machine (VirtualBox's 1,202-page manual, IDA, Ghidra, FlexNet and C++ committee papers: 2,010 pages, 29 MB, 3.5 s), unseen extracts 99.5% of the 34,706 distinct words that poppler's `pdftotext` finds. It reported hidden text in one file only: a Ghidra Beamer deck that parks each exercise's solution off the page until the next slide. That text really is invisible, and it is reported as `low`.
 - **PDF false positives.** 18 study guides printed by Chrome (Arabic, tinted cards, coloured badges, 555 pages) first produced 461 false findings: white numbers on 20%-opacity circles and text inside borders that Chrome draws as clipped rectangles. Reading opacity, clipping and the real outline of every shape (curves included, with the fill rule) brought that to **0**, while the attack samples still come out critical.
 - **Real files.** I scanned 7,066 files (301.6 MB, 36 s) from the VS Code application folder (with its bundled TypeScript), npm (with its HTML docs) and the Python 3.12 standard library. The result was **0 critical** and **1 high**. That one is genuine: TypeScript's Russian messages contain `tsconfig.js` immediately followed by a Cyrillic `с`, which is a translator's typo and really is a mixed-script word. It started at 27 false criticals, which led to the rules for `color: inherit`, `npm run-script` and aggregated page furniture.
 - **Noise.** 21 of 20,000 random runs of zero-width characters (0.1%) decode to something readable. In those cases the run is reported as a hidden message instead of plain zero-width characters.
 - **Its own source.** `unseen src web bin index.html` passes in CI with `--fail-on medium`. All the attack samples in the code are written as `\u` escapes.
+- **Hostile files (0.3.0).** 34 synthetic attack files (decompression bombs, forged ZIP and PDF tables, loops, inputs built to make a parser quadratic) were run through the command line of 0.2.0 and 0.3.0 with a 60 s timeout. 0.2.0 hung on 18, needed 1.2 to 3.6 GB on six, and crashed on three (a crash turned the file into "skipped" and the run into a pass, once with a hidden instruction inside). 0.3.0 finishes all 34, each under 7 s and 0.75 GB, and reports a limit where it stops. The same 17 real PDFs (1,745 pages) and one real `.docx` give byte-identical text and findings under both versions.
 
-## Limits
+## How sure is it
+
+Each finding says what was seen and where (`rule`, `title`, `detail`, `line`/`column`, page or paragraph for documents, and the `hidden` text itself). How far you can lean on it depends on the kind of claim:
+
+| claim | how it is made | how sure |
+|---|---|---|
+| an invisible character, a bidi control, a hidden element or run, a lookalike letter | read from the bytes | exact: the character or the hiding style is there |
+| a message in tag characters or variation selectors | decoded | exact: those encodings spell bytes directly |
+| a message in zero-width binary | the most readable of every symbol assignment | a best guess: about 0.1% of random runs also read as text (see above) |
+| "an instruction for a model" (`critical`) | the hidden text matches a **strong** pattern | `strength: "strong"` on the finding: dropping instructions, addressing a model, template markers, biasing a judgement, sending data out |
+| "asking for something to be done" (`medium`, `low`) | only **weak** patterns (a request to execute a command or to follow a link) | `strength: "weak"`: ordinary pages say this too; never `critical` on its own |
+
+`signals` lists the patterns that matched. No finding is raised from a keyword alone outside hidden text, and no file is called safe: a clean report means none of these tricks was found, within the limits below.
+
+## Safety and limits
+
+- **Read-only and offline.** Files are parsed, never executed or rendered; nothing is fetched. `clean` writes only where `-o` or `--in-place` says.
+- **Archives are read in memory.** A `.docx` is never extracted to disk; ZIP member names are only matched against the Word part names.
+- **Folders:** links inside a folder are not followed (a link to a parent folder looped), devices, FIFOs and sockets are not read, and an unreadable folder is skipped with a note instead of ending the run.
+- **Terminal safety.** Text from a file (hidden text, file names, error messages) is printed with control characters, C1 controls, bidi controls and line separators escaped (`\x1b`, `\u202e`, `\n`), so a file cannot retitle the terminal, hide or forge a line, or reverse what follows. `reveal` also shows a carriage return that would overwrite the line (`⟦CR⟧`).
+- **Bounded work** for every file. A limit that is hit gives a `scan-limit` finding and the JSON `incomplete` list; the rest of the file is still read where it can be:
+
+  | Limit | Value |
+  |---|---|
+  | input file | 50 MB on the command line (also standard input), 20 MB in the page |
+  | one decompressed ZIP member or PDF stream | 64 MB (a bigger one is not checked and is reported) |
+  | everything decompressed for one file | 256 MB |
+  | PDF content | 20 million operators and 256 MB of content streams (a stream drawn by many pages counts each time), 5,000 pages, nesting 200 deep, 4 million font-map and width entries, 50 million shape tests for the colour behind text |
+  | HTML | 20 million CSS selector tests |
+  | text | 1 million invisible characters analysed one by one (the rest are counted); zero-width binary decoded from the first 65,536 symbols of a run |
+  | hidden text read for instructions | 4 M characters per file |
+
+  A ZIP entry that points outside the file or shares another entry's bytes is skipped (not the ones after it), a PDF form that draws itself is drawn once, and a page tree that contains itself is walked once. Entities in Word XML are never expanded from a DTD.
+
+## Known limits
 
 - **Statistical watermarks are out of reach.** Schemes such as SynthID-Text live in which words a model chose, not in any character. No character cleaner can see or remove them, and unseen does not claim to. It is not a "humanizer" and does not rewrite text.
 - **Instruction detection is pattern-based.** A hidden injection phrased in a way the patterns don't know is still reported as hidden text or hidden characters, but without the `critical` label.
 - **HTML is read without a browser.** Inline styles, the `hidden` attribute and simple selectors (`.class`, `#id`, `tag`) in `<style>` blocks are understood. External stylesheets and JavaScript-driven hiding are not.
 - **Word files and PDFs can be scanned and their text extracted.** The file itself is never rewritten: use Word's *Inspect Document*, or print the PDF again from its source.
+- **Limits cut, they do not judge.** A file that hits a limit is reported as not fully checked (`medium`), not as an attack; with the default `--fail-on high` it does not fail CI. A worst-case file can still take several seconds and up to about 0.75 GB before a limit stops it (the slowest measured: 6 s for 20 million PDF operators, 6 s for 4 M characters of hidden near-miss text, on a desktop CPU), and `clean` and `reveal` still hold the whole file and one record per invisible character they show.
+- **Bidi controls in code are always critical**, also in data files read as code (`.json`, `.yaml`): an Arabic or Hebrew translation file with `RLI`…`PDI` around a string is reported as Trojan Source. Prose with the same controls is `low`.
+- **Arabic instruction patterns** match whole words (an optional و/ف prefix and a pronoun suffix); other inflections are not covered.
 - **PDF reading has edges.** Encrypted PDFs are refused (save an unencrypted copy). Text covered by a shape drawn *after* it is not detected. Fonts with no Unicode map give no text, and Arabic comes out in visual order. Chrome drops `opacity:0`, `overflow:hidden` and off-screen elements when it prints, so those tricks never reach a PDF made that way.
 
 ## The web page
 
-`index.html` and `web/` make a static page with no build step. A Content-Security-Policy with `connect-src 'none'` makes the browser block every network request, so pasted text and opened files cannot leave the tab. Untrusted text is only ever rendered through DOM text nodes. In the revealed view, bidi controls are replaced by labels, so they cannot reorder the page. `.docx` files are unzipped and PDF streams inflated in the page with the browser's own `DecompressionStream`.
+`index.html` and `web/` make a static page with no build step. A Content-Security-Policy with `connect-src 'none'` makes the browser block every network request, so pasted text and opened files cannot leave the tab. Untrusted text is only ever rendered through DOM text nodes, and the policy also turns on Trusted Types (`require-trusted-types-for 'script'; trusted-types 'none'`), so in browsers that support them (Chromium) no string can become HTML or script at all. Files over 20 MB are refused, and decompression stops at the same limits as the command line. In the revealed view, bidi controls are replaced by labels, so they cannot reorder the page. `.docx` files are unzipped and PDF streams inflated in the page with the browser's own `DecompressionStream`.
 
 To run it locally:
 

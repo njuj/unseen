@@ -67,12 +67,15 @@ export function lookalikeWords(text, { identifierAt = null } = {}) {
 
 /** Replace lookalikes in suspicious words, and styled letters anywhere, with plain Latin: { text, fixed }. */
 export function unspoof(text) {
-  let out = text, fixed = 0;
-  for (const w of lookalikeWords(text).reverse()) {
+  let fixed = 0, last = 0;
+  const parts = [];                                   // joined once: copying the text per word is quadratic
+  for (const w of lookalikeWords(text)) {
     fixed += [...w.token].filter((ch, k) => ch !== w.skeleton[k]).length;
-    out = out.slice(0, w.start) + w.skeleton + out.slice(w.end);
+    parts.push(text.slice(last, w.start), w.skeleton);
+    last = w.end;
   }
-  out = [...out].map((ch) => {
+  parts.push(text.slice(last));
+  const out = [...parts.join("")].map((ch) => {
     if (!isStyledLetter(ch.codePointAt(0))) return ch;
     fixed++;
     return ch.normalize("NFKC");

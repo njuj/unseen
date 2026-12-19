@@ -4,4 +4,4 @@ export { decodeTags, decodeVariationSelectors, decodeZeroWidthBinary } from "./s
 export { hiddenHtml, stripHidden } from "./html.js";
 export { readDocx } from "./docx.js";
 export { readPdf } from "./pdf.js";
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";

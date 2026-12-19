@@ -2,10 +2,14 @@
 // elements hidden with CSS or the hidden attribute, white-on-white text, zero-size text, text pushed
 // off screen, comments and attributes. No DOM needed, so it runs the same in Node and the browser.
 
+import { LIMITS } from "./limits.js";
+
 const VOID = new Set("area base br col embed hr img input link meta param source track wbr".split(" "));
 const RAW = new Set(["script", "style", "textarea", "title", "noscript", "xmp"]);
-const TOKEN = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<\?[^>]*>|<\/?([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*\/?>/g;
-const ATTR = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+// Linear on any input: whatever is left open (a comment, <!, <?, a quoted value, a tag) runs to the end of the
+// input, as it does in a browser, instead of failing and being retried from every later "<".
+const TOKEN = /<!--[\s\S]*?(?:-->|$)|<![^>]*(?:>|$)|<\?[^>]*(?:>|$)|<\/?([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s"'=<>`]+))?)*)\s*\/?(?:>|$)/g;
+const ATTR = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"?|'([^']*)'?|([^\s"'=<>`]+)))?/g;
 
 const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00A0", shy: "\u00AD", zwsp: "\u200B",
   ZeroWidthSpace: "\u200B", zwj: "\u200D", zwnj: "\u200C", lrm: "\u200E", rlm: "\u200F", NoBreak: "\u2060",
@@ -13,24 +17,25 @@ const NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00A0"
 
 /** HTML entities decoded, plus map[i] = offset in the source of decoded character i (for positions). */
 export function decodeEntities(src) {
-  let out = "";
-  const map = [];
+  const parts = [];
+  const map = new Uint32Array(src.length + 1);       // an entity never decodes longer than it is written
   const rx = /&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z]+);/g;
-  let last = 0, m;
+  let last = 0, n = 0, m;
+  const copy = (from, to) => { parts.push(src.slice(from, to)); for (let i = from; i < to; i++) map[n++] = i; };
   while ((m = rx.exec(src))) {
-    for (let i = last; i < m.index; i++) { out += src[i]; map.push(i); }
+    copy(last, m.index);
     let ch = null;
     if (m[1][0] === "#") {
       const cp = m[1][1] === "x" || m[1][1] === "X" ? parseInt(m[1].slice(2), 16) : parseInt(m[1].slice(1), 10);
       if (cp > 0 && cp <= 0x10ffff) ch = String.fromCodePoint(cp);
     } else ch = NAMED[m[1]] ?? null;
-    if (ch === null) { for (let i = m.index; i < rx.lastIndex; i++) { out += src[i]; map.push(i); } }
-    else for (let k = 0; k < ch.length; k++) { out += ch[k]; map.push(m.index); }
+    if (ch === null) copy(m.index, rx.lastIndex);
+    else { parts.push(ch); for (let k = 0; k < ch.length; k++) map[n++] = m.index; }
     last = rx.lastIndex;
   }
-  for (let i = last; i < src.length; i++) { out += src[i]; map.push(i); }
-  map.push(src.length);
-  return { text: out, map };
+  copy(last, src.length);
+  map[n] = src.length;
+  return { text: parts.join(""), map: map.subarray(0, n + 1) };
 }
 
 function attrs(s) {
@@ -87,10 +92,15 @@ export function hidingReason(style) {
 /** Simple selectors (tag, .class, #id, tag.class) from <style> blocks whose rules hide text. */
 function hiddenSelectors(css) {
   const out = new Map();
-  for (const m of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
-    const reason = hidingReason(m[2]);
+  const blocks = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "").split("}");
+  for (const block of blocks.slice(0, -1)) {         // "selector{declarations" for every rule that closes
+    const open = block.lastIndexOf("{");
+    if (open < 0) continue;
+    const head = block.slice(0, open);
+    const selectors = head.slice(Math.max(head.lastIndexOf("{"), head.lastIndexOf("@")) + 1);
+    const reason = selectors.trim() ? hidingReason(block.slice(open + 1)) : null;
     if (!reason) continue;
-    for (let sel of m[1].split(",")) {
+    for (let sel of selectors.split(",")) {
       sel = sel.trim().split(/[\s>+~]+/).pop();                // the element the rule lands on
       if (sel && !/[:[]/.test(sel)) out.set(sel.toLowerCase(), reason);
     }
@@ -98,16 +108,39 @@ function hiddenSelectors(css) {
   return out;
 }
 
-function matchesSelector(sel, tag, a) {
-  const classes = (a.class || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const m = /^([a-z][\w-]*)?((?:[.#][\w-]+)*)$/.exec(sel);
-  if (!m) return false;
-  if (m[1] && m[1] !== tag) return false;
-  for (const part of m[2].match(/[.#][\w-]+/g) || []) {
-    if (part[0] === "." && !classes.includes(part.slice(1))) return false;
-    if (part[0] === "#" && (a.id || "").toLowerCase() !== part.slice(1)) return false;
+/**
+ * The hiding rules, indexed by the one part an element must have (its id, else its first class, else its tag),
+ * so an element is only tested against rules that could apply to it.
+ */
+function selectorIndex(selectors) {
+  const index = new Map();
+  let order = 0;
+  for (const [sel, why] of selectors) {
+    const m = /^([a-z][\w-]*)?((?:[.#][\w-]+)*)$/.exec(sel);
+    if (!m || !(m[1] || m[2])) { order++; continue; }
+    const parts = m[2].match(/[.#][\w-]+/g) || [];
+    const rule = { order: order++, sel, why, tag: m[1], classes: parts.filter((p) => p[0] === ".").map((p) => p.slice(1)),
+      ids: parts.filter((p) => p[0] === "#").map((p) => p.slice(1)) };
+    const key = rule.ids.length ? "#" + rule.ids[0] : rule.classes.length ? "." + rule.classes[0] : rule.tag;
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(rule);
   }
-  return Boolean(m[1] || m[2]);
+  return index;
+}
+
+/** The first hiding rule (in stylesheet order) that matches this element: "reason (via selector)", or null. */
+function hiddenBy(index, tag, a, budget) {
+  if (!index.size) return null;
+  const classes = new Set((a.class || "").toLowerCase().split(/\s+/).filter(Boolean));
+  const id = (a.id || "").toLowerCase();
+  let best = null;
+  for (const key of [tag, id && "#" + id, ...[...classes].map((c) => "." + c)]) {
+    for (const r of index.get(key) || []) {
+      if (--budget.left < 0) return best && `${best.why} (via ${best.sel})`;
+      if ((!best || r.order < best.order) && (!r.tag || r.tag === tag) && r.classes.every((c) => classes.has(c)) && r.ids.every((x) => x === id)) best = r;
+    }
+  }
+  return best && `${best.why} (via ${best.sel})`;
 }
 
 /**
@@ -118,10 +151,10 @@ function matchesSelector(sel, tag, a) {
  */
 export function hiddenHtml(src) {
   let css = "";
-  for (const m of src.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css += m[1] + "\n";
-  const selectors = hiddenSelectors(css);
+  for (const m of src.matchAll(/<style\b[^<>]*>([\s\S]*?)(?:<\/style>|$)/gi)) css += m[1] + "\n";
+  const index = selectorIndex(hiddenSelectors(css)), budget = { left: LIMITS.selectorTests };
   const regions = [], comments = [], attributes = [];
-  const stack = [];
+  const stack = [], open = new Map();                  // open: how many elements of each tag are on the stack
   let current = null;                                    // the outermost hidden element being collected
   let last = 0;
   const addText = (s) => { if (current) current.text += s; };
@@ -139,9 +172,11 @@ export function hiddenHtml(src) {
     if (!m[1]) continue;
     const tag = m[1].toLowerCase();
     if (tok[1] === "/") {                                // closing tag: pop to its opener
-      const i = stack.map((s) => s.tag).lastIndexOf(tag);
-      if (i < 0) continue;
+      if (!open.get(tag)) continue;                    // a stray closing tag costs nothing
+      let i = stack.length - 1;
+      while (stack[i].tag !== tag) i--;
       const popped = stack.splice(i);
+      for (const f of popped) open.set(f.tag, open.get(f.tag) - 1);
       if (current && popped.includes(current.frame)) {
         current.end = TOKEN.lastIndex;
         current.text = current.text.replace(/\s+/g, " ").trim();
@@ -160,10 +195,12 @@ export function hiddenHtml(src) {
     let reason = null;
     if ("hidden" in a) reason = "hidden attribute";
     else if (a.style) reason = hidingReason(a.style);
-    if (!reason) for (const [sel, why] of selectors) if (matchesSelector(sel, tag, a)) { reason = `${why} (via ${sel})`; break; }
+    if (!reason) reason = hiddenBy(index, tag, a, budget);
     if (tag === "template") reason = reason || "template (never rendered)";
     if (RAW.has(tag) && !tok.endsWith("/>")) {           // raw text: skip to the closing tag
-      const close = src.toLowerCase().indexOf(`</${tag}`, TOKEN.lastIndex);
+      const closing = new RegExp(`</${tag}`, "gi");   // tag is one of RAW: a plain word
+      closing.lastIndex = TOKEN.lastIndex;
+      const close = closing.exec(src)?.index ?? -1;
       const end = close < 0 ? src.length : close;
       if (tag === "noscript" || tag === "textarea") {
         const inner = src.slice(TOKEN.lastIndex, end).replace(/<[^>]+>/g, " ");
@@ -179,6 +216,7 @@ export function hiddenHtml(src) {
     if (VOID.has(tag) || tok.endsWith("/>")) continue;
     const frame = { tag };
     stack.push(frame);
+    open.set(tag, (open.get(tag) || 0) + 1);
     if (reason && !current) current = { start: m.index, end: m.index, tag, reason, text: "", frame };
   }
   if (current) {
@@ -186,7 +224,8 @@ export function hiddenHtml(src) {
     current.end = src.length;
     if (current.text) regions.push({ start: current.start, end: current.end, tag: current.tag, reason: current.reason, text: current.text });
   }
-  return { regions, comments, attributes };
+  const limits = budget.left < 0 ? [`more than ${LIMITS.selectorTests / 1e6} million CSS selector tests: later elements were not matched against the page's hiding rules`] : [];
+  return { regions, comments, attributes, limits };
 }
 
 /** The document without its hidden elements and comments (for cleaning). */
