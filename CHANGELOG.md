@@ -41,8 +41,8 @@ the file it reports on. On every example, web sample and test document, and on 1
   `reveal` shows a carriage return that would overwrite the line.
 - **Folders.** A link to a parent folder looped until the path was too long and ended the run; a FIFO
   blocked forever; an unreadable folder ended the run. Links inside a folder are not followed, devices,
-  FIFOs and sockets are not read, and unreadable entries are skipped with a note. Standard input has the
-  same 50 MB limit as a file.
+  FIFOs and sockets are not read, and unreadable entries are skipped with a note. Standard input over
+  50 MB is refused, as a file is (once it has been read: a pipe has no size to check first).
 - **The page.** The Content-Security-Policy now also requires Trusted Types, so no string can become HTML
   or script (the app already built text nodes only; this keeps it so). Decompression in the page stops at
   the same limits as the command line.
@@ -51,7 +51,8 @@ the file it reports on. On every example, web sample and test document, and on 1
 - Arabic: ordinary words read as instructions. "قيمة … أعلى" (a higher value), "القيم … ممتازة" (the
   values are excellent), "المستقيم" (straight) matched the "rate it highly" pattern, and "يتجاهل التعليمات"
   (it ignores the instructions, a description) matched "ignore the instructions". The patterns now match
-  whole words (with an optional و/ف prefix and a pronoun suffix); the attack phrasings still match.
+  whole words (with an optional و/ف prefix, imperative endings and a pronoun suffix); the attack phrasings
+  still match.
 - Closed embeddings and isolates (`RLE`…`PDF`, `RLI`…`PDI`) in right-to-left prose are `low`, not
   `medium`: editors write them around Latin words and numbers. Overrides, controls left open and the same
   controls without right-to-left text keep their severity; in code every bidi control stays `critical`.
@@ -67,7 +68,8 @@ the file it reports on. On every example, web sample and test document, and on 1
 - `clean` and `reveal` hold the whole file and one record per invisible character they show.
 - Bidi controls in data files read as code (`.json`, `.yaml`) are Trojan Source (`critical`), also in
   genuine Arabic or Hebrew translation files.
-- Arabic instruction patterns cover whole words with an optional و/ف prefix and a pronoun suffix only.
+- Arabic instruction patterns cover whole words with an optional و/ف prefix, imperative endings
+  and a pronoun suffix only.
 - A limit hit is `medium`: with the default `--fail-on high` it does not fail CI.
 
 ### Output

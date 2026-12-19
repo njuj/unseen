@@ -148,7 +148,7 @@ A page that hides menus or templates in ordinary ways gets one `info` line, not 
 
 These are measured figures, and you can reproduce them:
 
-- **The test suite** has 80 tests (`npm test`; one, about FIFOs, runs only on Linux and macOS). 35 of them (`test/hardening.test.js`) feed hostile input built in the test. Every run decodes 1,000 random tag messages and 1,000 variation-selector messages exactly, including non-ASCII. It also decodes 300 messages under each of 9 zero-width schemes, 2,700 decodes in all, and checks real `.docx` and `.pdf` files built in the test, including 400 randomly corrupted PDFs that must neither crash nor hang.
+- **The test suite** has 81 tests (`npm test`; one, about FIFOs, runs only on Linux and macOS). 36 of them (`test/hardening.test.js`) feed hostile input built in the test. Every run decodes 1,000 random tag messages and 1,000 variation-selector messages exactly, including non-ASCII. It also decodes 300 messages under each of 9 zero-width schemes, 2,700 decodes in all, and checks real `.docx` and `.pdf` files built in the test, including 400 randomly corrupted PDFs that must neither crash nor hang.
 - **PDF text, compared with poppler.** On 27 real PDFs from this machine (VirtualBox's 1,202-page manual, IDA, Ghidra, FlexNet and C++ committee papers: 2,010 pages, 29 MB, 3.5 s), unseen extracts 99.5% of the 34,706 distinct words that poppler's `pdftotext` finds. It reported hidden text in one file only: a Ghidra Beamer deck that parks each exercise's solution off the page until the next slide. That text really is invisible, and it is reported as `low`.
 - **PDF false positives.** 18 study guides printed by Chrome (Arabic, tinted cards, coloured badges, 555 pages) first produced 461 false findings: white numbers on 20%-opacity circles and text inside borders that Chrome draws as clipped rectangles. Reading opacity, clipping and the real outline of every shape (curves included, with the fill rule) brought that to **0**, while the attack samples still come out critical.
 - **Real files.** I scanned 7,066 files (301.6 MB, 36 s) from the VS Code application folder (with its bundled TypeScript), npm (with its HTML docs) and the Python 3.12 standard library. The result was **0 critical** and **1 high**. That one is genuine: TypeScript's Russian messages contain `tsconfig.js` immediately followed by a Cyrillic `с`, which is a translator's typo and really is a mixed-script word. It started at 27 false criticals, which led to the rules for `color: inherit`, `npm run-script` and aggregated page furniture.
@@ -180,13 +180,13 @@ Each finding says what was seen and where (`rule`, `title`, `detail`, `line`/`co
 
   | Limit | Value |
   |---|---|
-  | input file | 50 MB on the command line (also standard input), 20 MB in the page |
+  | input file | 50 MB on the command line (standard input too, checked once it has been read), 20 MB in the page |
   | one decompressed ZIP member or PDF stream | 64 MB (a bigger one is not checked and is reported) |
   | everything decompressed for one file | 256 MB |
   | PDF content | 20 million operators and 256 MB of content streams (a stream drawn by many pages counts each time), 5,000 pages, nesting 200 deep, 4 million font-map and width entries, 50 million shape tests for the colour behind text |
   | HTML | 20 million CSS selector tests |
   | text | 1 million invisible characters analysed one by one (the rest are counted); zero-width binary decoded from the first 65,536 symbols of a run |
-  | hidden text read for instructions | 4 M characters per file |
+  | hidden text read for instructions | 4 M characters per file (a Word or PDF file: for its text, and again for its hidden runs) |
 
   A ZIP entry that points outside the file or shares another entry's bytes is skipped (not the ones after it), a PDF form that draws itself is drawn once, and a page tree that contains itself is walked once. Entities in Word XML are never expanded from a DTD.
 
@@ -198,7 +198,7 @@ Each finding says what was seen and where (`rule`, `title`, `detail`, `line`/`co
 - **Word files and PDFs can be scanned and their text extracted.** The file itself is never rewritten: use Word's *Inspect Document*, or print the PDF again from its source.
 - **Limits cut, they do not judge.** A file that hits a limit is reported as not fully checked (`medium`), not as an attack; with the default `--fail-on high` it does not fail CI. A worst-case file can still take several seconds and up to about 0.75 GB before a limit stops it (the slowest measured: 6 s for 20 million PDF operators, 6 s for 4 M characters of hidden near-miss text, on a desktop CPU), and `clean` and `reveal` still hold the whole file and one record per invisible character they show.
 - **Bidi controls in code are always critical**, also in data files read as code (`.json`, `.yaml`): an Arabic or Hebrew translation file with `RLI`…`PDI` around a string is reported as Trojan Source. Prose with the same controls is `low`.
-- **Arabic instruction patterns** match whole words (an optional و/ف prefix and a pronoun suffix); other inflections are not covered.
+- **Arabic instruction patterns** match whole words (an optional و/ف prefix, a plural or feminine imperative ending and a pronoun suffix); other inflections are not covered.
 - **PDF reading has edges.** Encrypted PDFs are refused (save an unencrypted copy). Text covered by a shape drawn *after* it is not detected. Fonts with no Unicode map give no text, and Arabic comes out in visual order. Chrome drops `opacity:0`, `overflow:hidden` and off-screen elements when it prints, so those tricks never reach a PDF made that way.
 
 ## The web page

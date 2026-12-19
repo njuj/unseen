@@ -44,6 +44,7 @@ export async function readZip(bytes, inflateRaw, want = () => true, limits = [])
     if (method === 0) out[name] = data;
     else if (method === 8) {
       const max = Math.min(LIMITS.inflate, budget);
+      if (max <= 0) { limits.push(`${name}: more than ${LIMITS.inflateTotal / 1048576} MB decompressed for this file, not checked`); continue; }
       try { out[name] = await inflateBounded(inflateRaw, data, max); } catch (e) {
         if (e.code !== "ERR_BUFFER_TOO_LARGE") throw e;
         limits.push(`${name}: ${e.message} (a decompression bomb?), not checked`);
