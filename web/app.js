@@ -3,6 +3,7 @@
 
 import { clean, decodeTags, decodeVariationSelectors, decodeZeroWidthBinary, kindOf, reveal, scan, scanDocx, scanPdf, SEVERITIES, VERSION } from "../src/index.js";
 import { isZeroWidthSymbol } from "../src/smuggle.js";
+import { LIMITS, streamInflate } from "../src/limits.js";
 import { SAMPLES } from "./samples.js";
 
 const $ = (id) => document.getElementById(id);
@@ -108,9 +109,11 @@ function verdict(result) {
       h("strong", {}, instruction ? "Hidden instructions for an AI found" : trojan ? "This code does not run the way it reads"
         : "Something is hiding in this text"), h("span", {}, summary)));
   } else if (minor) {
+    const limit = result.findings.some((f) => f.rule === "scan-limit");
     box.className = "verdict warn";
     box.append(h("span", { class: "big" }, "⚠"), h("div", {},
-      h("strong", {}, "Invisible characters, no hidden instructions"), h("span", {}, `${summary} · the clean tab removes them`)));
+      h("strong", {}, limit ? "Not fully checked: a size or work limit was hit" : "Invisible characters, no hidden instructions"),
+      h("span", {}, limit ? summary : `${summary} · the clean tab removes them`)));
   } else {
     box.className = "verdict good";
     box.append(h("span", { class: "big" }, "✓"), h("div", {},
@@ -137,7 +140,7 @@ function cleanSummary(r, text, kind) {
 }
 
 function render(result, text, kind, ms) {
-  const has = text.length > 0;
+  const has = text.length > 0 || Boolean(state.doc);   // a document with no readable text still shows why (a limit, no text layer)
   $("empty").hidden = has;
   $("verdict").hidden = !has;
   for (const id of ["tab-findings", "tab-reveal", "tab-clean"]) $(id).hidden = !has || id !== `tab-${state.tab}`;
@@ -196,22 +199,10 @@ function closeDoc(rerun = true) {
   if (rerun) { input.value = ""; state.name = ""; run(); }
 }
 
-async function inflateRaw(data) {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
+// the browser's inflate (DecompressionStream), stopped at LIMITS: a decompression bomb is cancelled, not held
+const inflateRaw = (data, max = LIMITS.inflate) => streamInflate("deflate-raw", data, max, false);
 /** zlib inflate for PDF streams; keeps what decoded before junk or a cut-off end, as zlib's sync flush does. */
-async function inflate(data) {
-  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
-  const parts = [];
-  try { for (;;) { const { value, done } = await reader.read(); if (done) break; parts.push(value); } }
-  catch (e) { if (!parts.length) throw e; }
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let off = 0;
-  for (const p of parts) { out.set(p, off); off += p.length; }
-  return out;
-}
+const inflate = (data, max = LIMITS.inflate) => streamInflate("deflate", data, max, true);
 
 function decodeText(buf) {
   if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));

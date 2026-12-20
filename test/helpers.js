@@ -167,3 +167,66 @@ export function pdf(pages, { compress = true, objstm = false } = {}) {
   chunks.push(Buffer.from(`${xref}trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${size}\n%%EOF\n`, "latin1"));
   return new Uint8Array(Buffer.concat(chunks));
 }
+
+// ── hostile files ────────────────────────────────────────────────────────────
+
+/**
+ * A ZIP from [{ name, data }] (deflated) where an entry may instead give { name, same: "other name" } to point
+ * its directory record at another entry's bytes (amplification), or { name, raw, size } for prepacked data.
+ */
+export function zipEntries(entries) {
+  const enc = new TextEncoder();
+  const locals = [], centrals = [], at = new Map();
+  let offset = 0;
+  for (const e of entries) {
+    const nameBytes = enc.encode(e.name);
+    if (!e.same) {
+      const data = e.data === undefined ? null : enc.encode(e.data);
+      const packed = e.raw ?? deflateRawSync(data), size = e.size ?? data.length;
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+      local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(size >>> 0, 22); local.writeUInt16LE(nameBytes.length, 26);
+      at.set(e.name, { offset, packed: packed.length, size });
+      locals.push(local, nameBytes, packed);
+      offset += 30 + nameBytes.length + packed.length;
+    }
+    const ref = at.get(e.same ?? e.name);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(ref.packed, 20); central.writeUInt32LE(ref.size >>> 0, 24);
+    central.writeUInt16LE(nameBytes.length, 28); central.writeUInt32LE(ref.offset, 42);
+    centrals.push(central, nameBytes);
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, dir, end]));
+}
+
+export const wordXml = (body) => `<?xml version="1.0"?><w:document ${W}><w:body>${body}</w:body></w:document>`;
+
+/**
+ * A PDF from raw objects, numbered from 1: a string is the object, { dict, data } a stream whose dict may
+ * say LEN for its length. Object 1 is the catalog. No xref: the reader never needs one.
+ */
+export function rawPdf(objects) {
+  const parts = [Buffer.from("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", "latin1")];
+  objects.forEach((o, i) => {
+    if (typeof o === "string") parts.push(Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`, "latin1"));
+    else {
+      const data = Buffer.isBuffer(o.data) ? o.data : Buffer.from(o.data, "latin1");
+      parts.push(Buffer.from(`${i + 1} 0 obj\n${o.dict.replace("LEN", data.length)}\nstream\n`, "latin1"), data, Buffer.from("\nendstream\nendobj\n", "latin1"));
+    }
+  });
+  parts.push(Buffer.from("trailer\n<< /Root 1 0 R >>\n%%EOF\n", "latin1"));
+  return new Uint8Array(Buffer.concat(parts));
+}
+
+/** A one-page PDF around a content stream (objects 1-5; extra objects from 6, extra resources in res). */
+export function onePage(content, { res = "", extra = [] } = {}) {
+  return rawPdf(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> ${res} >> >>`,
+    typeof content === "string" || Buffer.isBuffer(content) ? { dict: "<< /Length LEN >>", data: content } : content,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", ...extra]);
+}

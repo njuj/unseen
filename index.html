@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- connect-src 'none': the browser itself guarantees this page cannot send what you paste anywhere -->
+  <!-- connect-src 'none': the browser itself guarantees this page cannot send what you paste anywhere.
+       require-trusted-types-for: no string can become HTML or script (innerHTML and the like throw), so text
+       from a file is only ever shown as text -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
   <meta name="referrer" content="no-referrer">
   <title>unseen</title>
   <meta name="description" content="See what AI models read but you can't: invisible characters, smuggled messages, hidden prompts. Then strip them. Runs in your browser.">

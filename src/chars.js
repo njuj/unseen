@@ -72,6 +72,9 @@ export function isJoiningScript(cp) {
     (cp >= 0xa8e0 && cp <= 0xa8ff) || (cp >= 0x0f00 && cp <= 0x0fff);
 }
 
+/** Does the text contain right-to-left letters (Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms)? */
+export const RTL_TEXT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe]/;
+
 export function isRtlLetter(cp) {
   return (cp >= 0x0590 && cp <= 0x08ff) || (cp >= 0xfb1d && cp <= 0xfdff) || (cp >= 0xfe70 && cp <= 0xfefe);
 }
