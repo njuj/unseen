@@ -125,7 +125,7 @@ class Parser {
   }
 }
 
-// ── the file: objects and streams ─────────────────────────────────────────────
+// the file: objects and streams
 
 /** Every index of word in s, in order (one pass). */
 function positions(s, word) {
@@ -218,7 +218,7 @@ async function decodeStream(o, ctx) {
   return data;
 }
 
-// ── fonts: bytes → text ───────────────────────────────────────────────────────
+// fonts: bytes → text
 
 const WIN = { 0x80: "€", 0x82: "‚", 0x83: "ƒ", 0x84: "„", 0x85: "…", 0x86: "†", 0x87: "‡", 0x88: "ˆ", 0x89: "‰", 0x8a: "Š",
   0x8b: "‹", 0x8c: "Œ", 0x8e: "Ž", 0x91: "‘", 0x92: "’", 0x93: "“", 0x94: "”", 0x95: "•", 0x96: "–", 0x97: "—", 0x98: "˜",
@@ -335,7 +335,7 @@ async function fontOf(dict, ctx) {
 
 const NOFONT = { width: 1, decode: (str) => ({ text: "", adv: str.length * 0.5, n: str.length, spaces: 0 }) };
 
-// ── the page: what is drawn, where, in which colour ──────────────────────────
+// the page: what is drawn, where, in which colour
 
 const mul = (m, n) => [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
   m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]];

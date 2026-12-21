@@ -56,7 +56,7 @@ export const KIND_LABEL = {
   format: "deprecated format characters",
 };
 
-// ── context: when an otherwise invisible character is doing a real job ──────
+// context: when an otherwise invisible character is doing a real job
 
 export function isEmoji(cp) {
   return (cp >= 0x1f000 && cp <= 0x1faff) || (cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x2300 && cp <= 0x23ff) ||

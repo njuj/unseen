@@ -124,7 +124,7 @@ test("the command line scans a PDF and cleans it to the text a reader sees", () 
   const run = (args) => spawnSync(process.execPath, [BIN, ...args], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
   const scan = run([join(dir, "paper.pdf")]);
   assert.equal(scan.status, 1);
-  assert.match(scan.stdout, /CRITICAL Hidden instruction for AI in the PDF\n\s+└ page 1: white text/);
+  assert.match(scan.stdout, /CRITICAL +Hidden instruction for AI in the PDF\n\s+└ page 1: white text/);
   const clean = run(["clean", join(dir, "paper.pdf"), "-o", join(dir, "paper.txt")]);
   assert.equal(clean.status, 0);
   assert.match(clean.stderr, /1 hidden passage\(s\) of the document left out/);

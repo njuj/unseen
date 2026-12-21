@@ -31,7 +31,7 @@ export function encodeZeroWidthSeparated(message, [zero, one, sep] = [0x200b, 0x
     .join(String.fromCodePoint(sep));
 }
 
-// ── a real .docx ─────────────────────────────────────────────────────────────
+// a real .docx
 
 const CRC = (() => {
   const t = new Uint32Array(256);
@@ -99,7 +99,7 @@ export function docx(paragraphs, styles = {}) {
   });
 }
 
-// ── a real PDF ───────────────────────────────────────────────────────────────
+// a real PDF
 
 /**
  * A valid PDF. pages: [{ items, rects, image }] where an item is { text, x, y, size = 12, color: [r,g,b],
@@ -168,7 +168,7 @@ export function pdf(pages, { compress = true, objstm = false } = {}) {
   return new Uint8Array(Buffer.concat(chunks));
 }
 
-// ── hostile files ────────────────────────────────────────────────────────────
+// hostile files
 
 /**
  * A ZIP from [{ name, data }] (deflated) where an entry may instead give { name, same: "other name" } to point

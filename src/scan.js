@@ -387,7 +387,7 @@ export async function scanPdf(bytes, inflate) {
   return { ...result, text: doc.text, visible: doc.visible, hiddenCount: doc.hidden.length, pages: doc.pages };
 }
 
-// ── cleaning ─────────────────────────────────────────────────────────────────
+// cleaning
 
 /**
  * Remove what readers cannot see. Characters doing a real job (emoji joiners, Persian/Indic joiners,
@@ -423,7 +423,7 @@ export function clean(source, { kind = "text", strict = false, homoglyphs = fals
   return { text: out, removed, removedElements, homoglyphsFixed: fixed };
 }
 
-// ── revealing ────────────────────────────────────────────────────────────────
+// revealing
 
 /** The text as segments: plain text, and visible stand-ins for every invisible character. */
 export function reveal(source, { kind = "text" } = {}) {
