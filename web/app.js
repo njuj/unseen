@@ -36,7 +36,7 @@ function currentKind(text) {
   return detectKind(text);
 }
 
-// ── revealing: invisible characters become visible chips, runs that carry a message are decoded ──
+// revealing: invisible characters become visible chips, runs that carry a message are decoded
 
 function chipsFor(run) {
   const cps = run.map((s) => s.cp);
@@ -82,7 +82,7 @@ function revealed(text, kind = "text") {
   return frag;
 }
 
-// ── rendering ────────────────────────────────────────────────────────────────
+// rendering
 
 function card(f, kind) {
   const where = state.doc ? `${state.doc.pages !== undefined ? "page" : "paragraph"} ${f.line}` : `line ${f.line}:${f.column}`;
@@ -90,7 +90,7 @@ function card(f, kind) {
     h("header", {}, h("span", { class: "sev" }, f.severity), h("h3", {}, f.title), h("span", { class: "where" }, where)),
     h("p", { class: "detail" }, revealed(f.detail)),
     f.hidden ? h("blockquote", { class: "hidden-text" }, revealed(f.hidden, kind === "code" ? "code" : "text")) : null,
-    f.signals?.length ? h("ul", { class: "signals" }, f.signals.map((s) => h("li", {}, `⚑ ${s}`))) : null);
+    f.signals?.length ? h("ul", { class: "signals" }, f.signals.map((s) => h("li", {}, s))) : null);
 }
 
 function verdict(result) {
@@ -105,18 +105,18 @@ function verdict(result) {
   const summary = SEVERITIES.filter(count).map((s) => `${count(s)} ${s}`).join(" · ");
   if (severe) {
     box.className = "verdict bad";
-    box.append(h("span", { class: "big" }, "✖"), h("div", {},
+    box.append(h("div", {},
       h("strong", {}, instruction ? "Hidden instructions for an AI found" : trojan ? "This code does not run the way it reads"
         : "Something is hiding in this text"), h("span", {}, summary)));
   } else if (minor) {
     const limit = result.findings.some((f) => f.rule === "scan-limit");
     box.className = "verdict warn";
-    box.append(h("span", { class: "big" }, "⚠"), h("div", {},
+    box.append(h("div", {},
       h("strong", {}, limit ? "Not fully checked: a size or work limit was hit" : "Invisible characters, no hidden instructions"),
       h("span", {}, limit ? summary : `${summary} · the clean tab removes them`)));
   } else {
     box.className = "verdict good";
-    box.append(h("span", { class: "big" }, "✓"), h("div", {},
+    box.append(h("div", {},
       h("strong", {}, "Nothing hidden"), h("span", {}, summary || "no invisible characters, smuggled messages or hidden text")));
   }
 }
@@ -131,7 +131,7 @@ function cleanSummary(r, text, kind) {
   const again = scan(r.text, { kind }).findings.filter((f) => f.severity !== "info");
   const el = $("clean-summary");
   el.replaceChildren(parts.join(" · ") || "nothing to remove", " · ");
-  if (!again.length) el.append(h("span", { class: "ok" }, "re-scan: clean ✓"), state.doc ? ` · this is the text; ${state.doc.pages !== undefined ? "print or export the document again" : "Word's Inspect Document"} to clean the file itself` : "");
+  if (!again.length) el.append(h("span", { class: "ok" }, "re-scan: clean"), state.doc ? ` · this is the text; ${state.doc.pages !== undefined ? "print or export the document again" : "Word's Inspect Document"} to clean the file itself` : "");
   else {
     const lookalikes = again.some((f) => f.rule === "homoglyph" || f.rule === "styled-letters") && !$("opt-homoglyphs").checked;
     el.append(h("span", { class: "still" }, `re-scan: ${again.length} left (${[...new Set(again.map((f) => f.rule))].join(", ")})` +
@@ -183,7 +183,7 @@ function schedule() {
   state.timer = setTimeout(run, input.value.length > 200000 ? 300 : 80);
 }
 
-// ── input: typing, samples, files ────────────────────────────────────────────
+// input: typing, samples, files
 
 function setText(text, name = "") {
   closeDoc(false);
@@ -269,7 +269,7 @@ function init() {
   $("doc-close").addEventListener("click", () => closeDoc());
   for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => selectTab(b.dataset.tab));
   $("copy-clean").addEventListener("click", async (e) => {
-    try { await navigator.clipboard.writeText(state.cleaned); flash(e.currentTarget, "copied ✓"); }
+    try { await navigator.clipboard.writeText(state.cleaned); flash(e.currentTarget, "copied"); }
     catch { flash(e.currentTarget, "copy blocked"); }
   });
   $("dl-clean").addEventListener("click", () => {

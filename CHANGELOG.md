@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+### Output
+- Command line: the status symbols are gone; the severity word carries the level, and titles stay in
+  the same column. Signal lines lose their flag. JSON and SARIF output are unchanged.
+- Web page: the verdict banner drops its symbol (the heading and colour carry it), signals and the
+  "copied" and "re-scan: clean" notes lose their marks, and the privacy note loses its lock emoji.
+
 ## 0.3.0
 
 Hostile files no longer hang, exhaust memory or skip themselves, and the report can no longer be driven by

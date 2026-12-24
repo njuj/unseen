@@ -98,15 +98,14 @@ button.ghost { background: transparent; padding: 3px 10px; }
 
 /* verdict */
 .verdict { display: flex; gap: 14px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.verdict .big { font-size: 22px; line-height: 1; }
 .verdict strong { display: block; font-size: 15px; }
 .verdict span { color: var(--muted); font-size: 12px; }
 .verdict.bad { background: linear-gradient(90deg, rgba(255, 59, 107, 0.14), transparent 70%); }
-.verdict.bad strong, .verdict.bad .big { color: var(--critical); }
+.verdict.bad strong { color: var(--critical); }
 .verdict.warn { background: linear-gradient(90deg, rgba(255, 209, 102, 0.1), transparent 70%); }
-.verdict.warn strong, .verdict.warn .big { color: var(--medium); }
+.verdict.warn strong { color: var(--medium); }
 .verdict.good { background: linear-gradient(90deg, rgba(0, 255, 156, 0.08), transparent 70%); }
-.verdict.good strong, .verdict.good .big { color: var(--ok); }
+.verdict.good strong { color: var(--ok); }
 
 /* findings */
 .tab { max-height: 640px; overflow: auto; }

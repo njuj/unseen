@@ -109,7 +109,6 @@ async function scanFile(path, kind) {
   return scan(text, { kind: k });
 }
 
-const ICON = { critical: "✖", high: "✖", medium: "⚠", low: "•", info: "·" };
 const COLOR = { critical: "1;31", high: "31", medium: "33", low: "36", info: "2" };
 
 function render(results, o, elapsed) {
@@ -123,10 +122,10 @@ function render(results, o, elapsed) {
     lines.push(paint(` ${safe(r.name)}`, "1"));
     for (const f of shown) {
       const where = r.kind === "docx" || r.kind === "pdf" ? "" : `  line ${f.line}:${f.column}`;
-      lines.push(`   ${paint(`${ICON[f.severity]} ${f.severity.toUpperCase().padEnd(8)}`, COLOR[f.severity])} ${safe(f.title)}${paint(where, "2")}`);
+      lines.push(`   ${paint(f.severity.toUpperCase().padEnd(8), COLOR[f.severity])}   ${safe(f.title)}${paint(where, "2")}`);
       lines.push(paint(`              └ ${safe(f.detail)}`, "2"));
       if (f.hidden) lines.push(`                ${paint("“" + safe(f.hidden) + "”", "1;35")}`);
-      for (const s of f.signals || []) lines.push(paint(`                ⚑ ${s}${f.strength === "weak" ? " (weak signal)" : ""}`, "31"));
+      for (const s of f.signals || []) lines.push(paint(`                ${s}${f.strength === "weak" ? " (weak signal)" : ""}`, "31"));
     }
     lines.push("");
   }
